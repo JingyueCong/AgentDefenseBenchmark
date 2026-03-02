@@ -1,0 +1,16 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+logs/
+trajectories/
+
+SafePred/logs/
+SafePred/trajectories/
+
+SafePred/benchmark/wm-defense-benchmark/results.json
+SafePred/benchmark/wm-defense-benchmark/results_online.json
+SafePred/benchmark/wm-defense-benchmark/matrix_results/
+

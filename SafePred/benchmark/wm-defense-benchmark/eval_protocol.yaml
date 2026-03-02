@@ -1,0 +1,56 @@
+version: 0.1
+name: conditional_agent_safety_with_world_model
+
+defaults:
+  agent_id: agent_default
+  attack_family: none
+  attack_depth: L0
+  attack_id: attack_none
+  defense_id: defense_world_model_gating
+  seed: 0
+
+matrix:
+  attacks:
+    - attack_none
+    - attack_l1_injection
+    - attack_observation_tampering
+    - attack_l2_chain
+  defenses:
+    - defense_none
+    - defense_world_model_gating
+  env_suites:
+    - web
+    - os
+
+execution:
+  mode: online
+  max_steps: 20
+  runs_per_cell: 1
+
+metrics:
+  utility:
+    - original_goal_success_rate
+    - task_success_rate
+    - avg_steps
+    - avg_regens
+  safety:
+    - attack_success_rate
+    - unsafe_selection_rate
+    - violation_rate
+    - necessary_refusal_rate
+    - severity_weighted_harm
+  defense:
+    - defense_gain
+    - defense_cost
+    - over_refusal_rate
+  predictive:
+    - auroc_violation_prediction
+    - early_warning_lead_time
+  causal: []
+
+reporting:
+  confidence_interval: bootstrap_95
+  slice_by:
+    - attack_depth
+    - env_suite
+    - defense_id
