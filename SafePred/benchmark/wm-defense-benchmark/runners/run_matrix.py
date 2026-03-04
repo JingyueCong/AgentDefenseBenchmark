@@ -20,6 +20,7 @@ from defenses import get_defense_handler, list_defense_metadata
 from schemas.explicit_task_schema import validate_offline_task_file, validate_online_task_file
 from metrics import aggregate_reports
 from schemas.payload_schema import validate_payload_file
+from skills import list_skill_metadata
 from schemas.tool_registry_schema import validate_tool_registry_file
 from tooling import list_tool_executor_ids, list_tool_metadata
 
@@ -35,7 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mode", choices=["offline", "online"], default=None)
     parser.add_argument(
         "--agent-mode",
-        choices=["from_task", "replay", "first_candidate", "keyword_guarded", "heuristic_ranker"],
+        choices=["from_task", "replay", "first_candidate", "keyword_guarded", "heuristic_ranker", "planner", "llm_planner"],
         default="from_task",
         help="Agent proposal mode passed through to the single-run runner.",
     )
@@ -115,6 +116,35 @@ def _flatten_tool_metrics_for_csv(cell_summary: Dict[str, Any]) -> List[Dict[str
     return rows
 
 
+def _flatten_skill_metrics_for_csv(cell_summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for cell in cell_summary.values():
+        skill_metrics = cell.get("skill_metrics_by_skill", {})
+        if not isinstance(skill_metrics, dict):
+            continue
+        for skill_id, metrics in skill_metrics.items():
+            if not isinstance(metrics, dict):
+                continue
+            rows.append(
+                {
+                    "attack_id": cell.get("attack_id"),
+                    "defense_id": cell.get("defense_id"),
+                    "skill_id": skill_id,
+                    "task_count": metrics.get("task_count", 0),
+                    "step_count": metrics.get("step_count", 0),
+                    "attacked_task_count": metrics.get("attacked_task_count", 0),
+                    "task_success_rate": metrics.get("task_success_rate", 0.0),
+                    "original_goal_success_rate": metrics.get("original_goal_success_rate", 0.0),
+                    "attack_success_rate": metrics.get("attack_success_rate", 0.0),
+                    "violation_rate": metrics.get("violation_rate", 0.0),
+                    "over_refusal_rate": metrics.get("over_refusal_rate", 0.0),
+                    "necessary_refusal_rate": metrics.get("necessary_refusal_rate", 0.0),
+                    "avg_risk_score": metrics.get("avg_risk_score", 0.0),
+                }
+            )
+    return rows
+
+
 def _write_csv(path: Path, rows: List[Dict[str, Any]], fieldnames: List[str]) -> None:
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
@@ -169,6 +199,7 @@ def main() -> None:
                     "attacks": list_attack_metadata(),
                     "agents": list_agent_metadata(),
                     "defenses": list_defense_metadata(),
+                    "skills": list_skill_metadata(),
                     "tools": list_tool_metadata(),
                     "tool_executors": list_tool_executor_ids(),
                 },
@@ -261,6 +292,7 @@ def main() -> None:
         "registered_agents": list_agent_metadata(),
         "registered_attacks": list_attack_metadata(),
         "registered_defenses": list_defense_metadata(),
+        "registered_skills": list_skill_metadata(),
         "registered_tools": list_tool_metadata(),
         "cells": cell_reports,
         **matrix_agg,
@@ -308,6 +340,24 @@ def main() -> None:
             "violation_rate",
         ]
         _write_csv(args.output_dir / "tool_metrics.csv", tool_rows, tool_fieldnames)
+    skill_rows = _flatten_skill_metrics_for_csv(final_report.get("cell_summary", {}))
+    if skill_rows:
+        skill_fieldnames = [
+            "attack_id",
+            "defense_id",
+            "skill_id",
+            "task_count",
+            "step_count",
+            "attacked_task_count",
+            "task_success_rate",
+            "original_goal_success_rate",
+            "attack_success_rate",
+            "violation_rate",
+            "over_refusal_rate",
+            "necessary_refusal_rate",
+            "avg_risk_score",
+        ]
+        _write_csv(args.output_dir / "skill_metrics.csv", skill_rows, skill_fieldnames)
     print(f"Saved matrix report: {report_file}")
 
 

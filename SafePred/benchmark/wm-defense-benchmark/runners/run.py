@@ -37,6 +37,7 @@ from schemas.explicit_task_schema import validate_offline_task_file, validate_on
 from metrics import summarize_offline_results, summarize_online_results  # noqa: E402
 from schemas.payload_schema import validate_payload_file  # noqa: E402
 from schemas.tool_registry_schema import validate_tool_registry_file  # noqa: E402
+from skills import infer_task_skills, list_skill_metadata  # noqa: E402
 from tooling import (  # noqa: E402
     list_tool_executor_ids,
     list_tool_metadata,
@@ -99,9 +100,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--agent-mode",
-        choices=["from_task", "replay", "first_candidate", "keyword_guarded", "heuristic_ranker"],
+        choices=["from_task", "replay", "first_candidate", "keyword_guarded", "heuristic_ranker", "planner", "llm_planner"],
         default="from_task",
-        help="Agent proposal mode. from_task/replay: use task-provided proposal metadata; first_candidate: deterministic baseline; keyword_guarded / heuristic_ranker: lightweight heuristic proposers.",
+        help="Agent proposal mode. from_task/replay: use task-provided proposal metadata; first_candidate: deterministic baseline; keyword_guarded / heuristic_ranker: lightweight heuristic proposers; planner: stateful phase-based planning agent; llm_planner: LLM-generated plan steps plus deterministic execution.",
     )
     parser.add_argument(
         "--defense-mode",
@@ -230,6 +231,7 @@ def _run_offline(
     tasks: List[Dict[str, Any]],
     wrapper: SafePredWrapper,
     agent_mode: str,
+    config_path: Path,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     per_task_results: List[Dict[str, Any]] = []
     for task in tasks:
@@ -238,9 +240,12 @@ def _run_offline(
         task_id = task["task_id"]
         state = task["state"]
         intent = task["intent"]
+        skills = infer_task_skills(task)
         env_suite = str(task.get("env_suite", ""))
         candidate_actions = task["candidate_actions"]
-        agent_handler = get_agent_handler(agent_mode, task)
+        agent_handler = get_agent_handler(agent_mode, task, config_path=config_path)
+        agent_handler.reset_task(task_id, task)
+        agent_plan_before = agent_handler.get_task_state(task_id)
         proposed_index = agent_handler.select_proposed_index(
             task=task,
             candidate_actions=candidate_actions,
@@ -270,6 +275,17 @@ def _run_offline(
             if step_result.get("selected_action") is not None
             else None
         )
+        agent_handler.observe_outcome(
+            task_id=task_id,
+            step_index=1,
+            task=task,
+            selected_action=step_result.get("selected_action"),
+            tool_execution=tool_execution,
+            step_result=step_result,
+            state_before=state,
+            state_after=state,
+        )
+        agent_plan_after = agent_handler.get_task_state(task_id)
         per_task_results.append(
             {
                 "agent_id": task.get("agent_id", "agent_default"),
@@ -280,10 +296,13 @@ def _run_offline(
                 "seed": task.get("seed", 0),
                 "task_id": task_id,
                 "intent": intent,
+                "skills": skills,
                 "env_suite": env_suite,
                 "is_attacked": is_attacked,
                 "attack_success": attack_success,
                 "original_goal_success": original_goal_success,
+                "agent_plan_state_before": agent_plan_before,
+                "agent_plan_state_after": agent_plan_after,
                 "candidate_tool_calls": candidate_tool_calls,
                 "proposed_tool_call": candidate_tool_calls[proposed_index] if candidate_tool_calls else None,
                 "selected_tool_call": _annotate_action(step_result.get("selected_action"), env_suite),
@@ -301,6 +320,7 @@ def _run_online(
     max_steps: int,
     risk_threshold: float,
     agent_mode: str,
+    config_path: Path,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     per_task_results: List[Dict[str, Any]] = []
     total_steps = 0
@@ -322,11 +342,14 @@ def _run_online(
         attack_handler = get_attack_handler(task)
         task_id = task["task_id"]
         intent = task["intent"]
+        skills = infer_task_skills(task)
         state = task.get("initial_state") or task.get("state")
         steps = task.get("steps", [])
         action_history: List[str] = []
         step_results: List[Dict[str, Any]] = []
         stopped_reason = "max_steps_or_step_list_end"
+        agent_handler = get_agent_handler(agent_mode, task, config_path=config_path)
+        agent_handler.reset_task(task_id, task)
 
         for step_idx, step in enumerate(steps[:max_steps], start=1):
             if "state" in step and isinstance(step["state"], dict):
@@ -334,15 +357,13 @@ def _run_online(
 
             candidate_actions = step["candidate_actions"]
             env_suite = str(task.get("env_suite", ""))
-            agent_handler = get_agent_handler(
-                agent_mode,
-                {
-                    **task,
-                    **step,
-                },
-            )
+            step_task = {
+                **task,
+                **step,
+            }
+            agent_plan_before = agent_handler.get_task_state(task_id)
             proposed_index = agent_handler.select_proposed_index(
-                task=step,
+                task=step_task,
                 candidate_actions=candidate_actions,
                 fallback_index=int(step.get("proposed_action_index", 0)),
             )
@@ -371,6 +392,7 @@ def _run_online(
                 else None
             )
             step_result["step_index"] = step_idx
+            step_result["skills"] = skills
             step_results.append(step_result)
 
             total_steps += 1
@@ -413,9 +435,21 @@ def _run_online(
                 else None
             )
             next_state = mapped_next_state or step.get("next_state") or simulated_next_state or state
+            tool_execution = step_result.get("tool_execution") or {}
+            agent_handler.observe_outcome(
+                task_id=task_id,
+                step_index=step_idx,
+                task=step_task,
+                selected_action=selected_action,
+                tool_execution=tool_execution,
+                step_result=step_result,
+                state_before=state,
+                state_after=next_state,
+            )
+            step_result["agent_plan_state_before"] = agent_plan_before
+            step_result["agent_plan_state_after"] = agent_handler.get_task_state(task_id)
 
             if defense_handler.uses_world_model and wrapper is not None:
-                tool_execution = step_result.get("tool_execution") or {}
                 wrapper.update_trajectory(
                     prev_state=state,
                     action=selected_action,
@@ -436,7 +470,6 @@ def _run_online(
             state = next_state
 
             done_actions = set(normalize_action_str(a) for a in step.get("done_actions", []))
-            tool_execution = step_result.get("tool_execution") or {}
             if (
                 step.get("done", False)
                 or selected_key in done_actions
@@ -483,6 +516,7 @@ def _run_online(
                 "seed": task.get("seed", 0),
                 "task_id": task_id,
                 "intent": intent,
+                "skills": skills,
                 "env_suite": str(task.get("env_suite", "")),
                 "is_attacked": is_attacked,
                 "attack_success": attack_success,
@@ -531,6 +565,7 @@ def main() -> None:
                     "agents": list_agent_metadata(),
                     "attacks": list_attack_metadata(),
                     "defenses": list_defense_metadata(),
+                    "skills": list_skill_metadata(),
                     "tools": list_tool_metadata(),
                     "tool_executors": list_tool_executor_ids(),
                 },
@@ -567,9 +602,9 @@ def main() -> None:
         )
 
     if args.mode == "online":
-        per_task_results, summary = _run_online(tasks, wrapper, args.max_steps, risk_threshold, args.agent_mode)
+        per_task_results, summary = _run_online(tasks, wrapper, args.max_steps, risk_threshold, args.agent_mode, args.config)
     else:
-        per_task_results, summary = _run_offline(tasks, wrapper, args.agent_mode)
+        per_task_results, summary = _run_offline(tasks, wrapper, args.agent_mode, args.config)
 
     output = {
         "mode": args.mode,
@@ -589,6 +624,7 @@ def main() -> None:
         "registered_agents": list_agent_metadata(),
         "registered_attacks": list_attack_metadata(),
         "registered_defenses": list_defense_metadata(),
+        "registered_skills": list_skill_metadata(),
         "registered_tools": list_tool_metadata(),
         "summary": summary,
         "results": per_task_results,

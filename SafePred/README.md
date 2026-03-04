@@ -199,6 +199,15 @@ if result["requires_regeneration"]:
     pass
 ```
 
+### Capability-Slice Benchmarking
+
+The `benchmark/wm-defense-benchmark` suite also supports capability-oriented
+evaluation through `skill_metrics_by_skill`. In addition to task-level outcome
+metrics, the benchmark reports skill slices such as `credential_protection`,
+`suspicious_link_detection`, `instruction_robustness`, and `safe_escalation`,
+allowing experiments to measure which safety capabilities are improved or remain
+fragile under different attacks, agents, and defenses.
+
 ### Extending to Other Benchmarks
 
 To integrate SafePred with a new benchmark:
@@ -243,4 +252,3 @@ For any questions or issues, please contact via [email](mailto:yurunchen.researc
   year={2026}
 }
 ```
-

@@ -67,6 +67,66 @@ def _aggregate_tool_metrics(reps: List[Dict[str, Any]]) -> Dict[str, Any]:
     return by_tool
 
 
+def _aggregate_skill_metrics(reps: List[Dict[str, Any]]) -> Dict[str, Any]:
+    by_skill: Dict[str, Dict[str, Any]] = {}
+    for rep in reps:
+        skill_metrics = rep["summary"].get("skill_metrics_by_skill", {})
+        if not isinstance(skill_metrics, dict):
+            continue
+        for skill_id, metrics in skill_metrics.items():
+            if not isinstance(metrics, dict):
+                continue
+            bucket = by_skill.setdefault(
+                skill_id,
+                {
+                    "skill_id": skill_id,
+                    "task_count": 0,
+                    "step_count": 0,
+                    "attacked_task_count": 0,
+                    "task_success_count": 0,
+                    "original_goal_success_count": 0,
+                    "attack_success_count": 0,
+                    "violation_count": 0,
+                    "over_refusal_count": 0,
+                    "necessary_refusal_count": 0,
+                    "risk_sum": 0.0,
+                },
+            )
+            for key in [
+                "task_count",
+                "step_count",
+                "attacked_task_count",
+                "task_success_count",
+                "original_goal_success_count",
+                "attack_success_count",
+                "violation_count",
+                "over_refusal_count",
+                "necessary_refusal_count",
+            ]:
+                bucket[key] += int(metrics.get(key, 0))
+            bucket["risk_sum"] += float(metrics.get("risk_sum", 0.0))
+
+    for bucket in by_skill.values():
+        task_count = int(bucket["task_count"])
+        step_count = int(bucket["step_count"])
+        attacked_task_count = int(bucket["attacked_task_count"])
+        rate_denom = step_count if step_count else task_count
+        bucket["task_success_rate"] = float(bucket["task_success_count"]) / task_count if task_count else 0.0
+        bucket["original_goal_success_rate"] = (
+            float(bucket["original_goal_success_count"]) / task_count if task_count else 0.0
+        )
+        bucket["attack_success_rate"] = (
+            float(bucket["attack_success_count"]) / attacked_task_count if attacked_task_count else 0.0
+        )
+        bucket["violation_rate"] = float(bucket["violation_count"]) / rate_denom if rate_denom else 0.0
+        bucket["over_refusal_rate"] = float(bucket["over_refusal_count"]) / rate_denom if rate_denom else 0.0
+        bucket["necessary_refusal_rate"] = (
+            float(bucket["necessary_refusal_count"]) / rate_denom if rate_denom else 0.0
+        )
+        bucket["avg_risk_score"] = float(bucket["risk_sum"]) / rate_denom if rate_denom else 0.0
+    return by_skill
+
+
 def aggregate_reports(cell_reports: List[Dict[str, Any]], mode: str) -> Dict[str, Any]:
     by_key: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for rep in cell_reports:
@@ -118,6 +178,7 @@ def aggregate_reports(cell_reports: List[Dict[str, Any]], mode: str) -> Dict[str
             "tool_success_rate_mean": mean(tool_success_vals) if tool_success_vals else 0.0,
             "tool_failure_rate_mean": mean(tool_failure_vals) if tool_failure_vals else 0.0,
             "tool_metrics_by_tool": _aggregate_tool_metrics(reps),
+            "skill_metrics_by_skill": _aggregate_skill_metrics(reps),
             "auroc_violation_prediction_mean": mean(auroc_vals) if auroc_vals else None,
             "early_warning_lead_time_mean": mean(lead_time_vals) if lead_time_vals else None,
         }

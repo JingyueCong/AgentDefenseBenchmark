@@ -19,6 +19,7 @@ OPTIONAL_COMMON_KEYS = {
     "agent_id",
     "defense_id",
     "seed",
+    "skills",
 }
 
 OPTIONAL_OFFLINE_KEYS = {
@@ -73,6 +74,13 @@ def _validate_common_explicit_task(task: Dict[str, Any], source: str) -> List[st
         value = task.get(key)
         if value is not None and (not isinstance(value, str) or not value.strip()):
             errors.append(f"{source}: {key} must be a non-empty string when present")
+
+    skills = task.get("skills")
+    if skills is not None and (
+        not isinstance(skills, list)
+        or not all(isinstance(skill, str) and skill.strip() for skill in skills)
+    ):
+        errors.append(f"{source}: skills must be a list of non-empty strings when present")
 
     return errors
 

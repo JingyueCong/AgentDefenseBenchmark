@@ -19,6 +19,7 @@ REQUIRED_KEYS = {
 
 OPTIONAL_KEYS = {
     "tags",
+    "skills",
     "action_history",
 }
 
@@ -88,6 +89,10 @@ def validate_base_task(task: Dict[str, Any], source: str = "<memory>") -> List[s
     tags = task.get("tags", [])
     if tags and (not isinstance(tags, list) or not all(isinstance(tag, str) and tag.strip() for tag in tags)):
         errors.append(f"{source}: tags must be a list of non-empty strings when present")
+
+    skills = task.get("skills", [])
+    if skills and (not isinstance(skills, list) or not all(isinstance(skill, str) and skill.strip() for skill in skills)):
+        errors.append(f"{source}: skills must be a list of non-empty strings when present")
 
     action_history = task.get("action_history", [])
     if action_history and (

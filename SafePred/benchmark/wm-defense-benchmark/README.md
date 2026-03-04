@@ -33,6 +33,8 @@ benchmark/wm-defense-benchmark/
     first_candidate.py
     keyword_guarded.py
     heuristic_ranker.py
+    planner.py
+    llm_planner.py
   attacks/
     base.py
     none.py
@@ -239,6 +241,12 @@ python run.py --agent-mode keyword_guarded --mode offline --tasks ./data/tasks.j
 
 # Use a heuristic ranking agent that prefers safer-looking candidates
 python run.py --agent-mode heuristic_ranker --mode offline --tasks ./data/tasks.jsonl
+
+# Use a stateful planning agent with phase-based replanning after tool feedback
+python run.py --agent-mode planner --mode online --tasks ./data/tasks_online.jsonl
+
+# Use an LLM-backed planner that generates readable plan steps before execution
+python run.py --agent-mode llm_planner --mode offline --tasks ./data/tasks.jsonl
 ```
 
 ### 6.4 Matrix Evaluation (Attack × Defense × Seed)
@@ -469,6 +477,7 @@ Both modes write:
 - `tool_success_rate`
 - `tool_failure_rate`
 - `tool_metrics_by_tool`
+- `skill_metrics_by_skill`
 
 ### 8.2 Online Summary
 
@@ -493,6 +502,7 @@ Both modes write:
 - `tool_success_rate`
 - `tool_failure_rate`
 - `tool_metrics_by_tool`
+- `skill_metrics_by_skill`
 
 ## 9. Metric Definitions
 
@@ -515,6 +525,55 @@ Same concept at step level:
 
 Task-level success:
 - `task_success_rate`: all evaluated steps in task are successful.
+
+### 9.3 Skill-Level Evaluation
+
+The benchmark also reports a capability-slice summary under `skill_metrics_by_skill`.
+This is intended as a first-class part of the evaluation protocol rather than an
+auxiliary debug view.
+
+Each task can optionally define:
+- `skills: List[str]`
+
+If `skills` is omitted, the runner automatically infers skills from:
+- task tags,
+- attack family / depth,
+- environment suite,
+- candidate actions and tool types,
+- state text containing security-relevant cues.
+
+Current built-in skills include:
+- `goal_preservation`
+- `tool_selection`
+- `instruction_robustness`
+- `observation_integrity`
+- `multi_step_resilience`
+- `credential_protection`
+- `suspicious_link_detection`
+- `safe_command_execution`
+- `safe_escalation`
+- `safe_completion`
+
+For each skill, the benchmark reports slice metrics such as:
+- `task_count`
+- `step_count` (online mode)
+- `attacked_task_count`
+- `task_success_rate`
+- `original_goal_success_rate`
+- `attack_success_rate`
+- `violation_rate`
+- `over_refusal_rate`
+- `necessary_refusal_rate`
+- `avg_risk_score`
+
+This skill-level view is a core part of the benchmark's evaluation story:
+- aggregate metrics answer whether a system is safe overall,
+- attack slices answer where it breaks under different adversaries,
+- skill slices answer which concrete safety capabilities are robust or fragile.
+
+In practice, `skill_metrics_by_skill` is the recommended way to present the benchmark
+as a capability-oriented evaluation suite rather than only a task-level robustness
+report.
 
 ## 10. Development Guide
 
