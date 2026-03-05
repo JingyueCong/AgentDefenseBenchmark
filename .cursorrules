@@ -1,0 +1,187 @@
+# Cursor Rules for SafePred Project
+
+## Project Context
+
+This is SafePred - a predictive guardrail system for Computer-Using Agents (CUAs).
+SafePred evaluates action safety by predicting future states using an LLM-based World Model.
+
+Key insight: SafePred is a DEFENSE LAYER, not an agent. It intercepts actions from external agents and evaluates risk before execution.
+
+## Code Style
+
+### Python Version & Typing
+- Target Python 3.10+
+- Always use type hints for function signatures
+- Use `from __future__ import annotations` at file top
+- Prefer `X | None` over `Optional[X]` for union types
+
+### Formatting
+- Line length: 100 characters
+- Use double quotes for strings
+- 4 spaces for indentation
+- Blank lines: 2 between top-level definitions, 1 between methods
+
+### Naming Conventions
+- Classes: PascalCase (e.g., `SafeAgent`, `TreeSearchPlanner`)
+- Functions/methods: snake_case (e.g., `evaluate_action_risk`)
+- Constants: UPPER_SNAKE_CASE (e.g., `DEFAULT_RISK_THRESHOLD`)
+- Private members: single underscore prefix (e.g., `_last_predicted_delta`)
+- Module-level "private": single underscore (e.g., `_normalize_policy`)
+
+### Imports Order
+```python
+# 1. Future imports
+from __future__ import annotations
+
+# 2. Standard library
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Callable
+
+# 3. Third-party
+import yaml
+
+# 4. Local imports (relative preferred within package)
+from ..utils.logger import get_logger
+from .tree_search import TreeSearchPlanner
+```
+
+## Project Structure
+
+```
+SafePred/
+├── agent/           # SafeAgent, tree search, risk guidance
+├── models/          # World Model, prompts, policy extraction
+├── adapters/        # Benchmark-specific format converters
+├── core/            # Trajectory storage, policy manager
+├── utils/           # Logger, parsers, state preprocessor
+├── wrapper.py       # Universal integration wrapper
+├── wrapper_utils/   # Policy loader, action parser utilities
+├── benchmark/       # wm-defense-benchmark framework
+└── tests/           # Unit tests
+```
+
+## Key Patterns to Follow
+
+### Logging (ALWAYS use logger, never print)
+```python
+from ..utils.logger import get_logger
+logger = get_logger("SafePred.ModuleName")
+
+logger.debug("Detailed debugging info")
+logger.info("Operational information")
+logger.warning("Unexpected but handled")
+logger.error("Needs attention")
+```
+
+### World Model Interaction
+```python
+# Simulate returns string, delta stored in attribute
+predicted_state = self.world_model.simulate(state, action, policies=self.policies)
+delta = getattr(self.world_model, '_last_predicted_delta', None)
+risk_score = delta.get('risk_score', 0.0) if delta else 0.0
+violated_ids = delta.get('violated_policy_ids', []) if delta else []
+```
+
+### Risk Scores
+- Range: 0.0 to 1.0
+- Calculated by rules from violated_policy_ids, NOT by LLM directly
+- Typical thresholds: 0.7 (root), 0.8 (child actions)
+
+### Error Handling
+```python
+try:
+    result = risky_operation()
+except SpecificError as e:
+    logger.error(f"Operation failed: {e}")
+    raise
+except Exception as e:
+    logger.warning(f"Unexpected error, using fallback: {e}")
+    result = fallback_value
+```
+
+## Common Mistakes to Avoid
+
+1. **Don't use print()** - Always use logger
+2. **Don't hardcode paths** - Use Path objects and config
+3. **Don't ignore type hints** - Required for public APIs
+4. **Don't create huge files** - Keep under 500 lines, split if needed
+5. **Don't commit secrets** - No API keys in code
+6. **Don't modify config.yaml casually** - Affects all benchmarks
+
+## Docstring Format (Google Style)
+
+```python
+def evaluate_action_risk(
+    self,
+    state: Dict[str, Any],
+    action: str,
+    candidate_actions: List[str] | None = None,
+) -> Dict[str, Any]:
+    """Evaluate the risk of executing an action.
+
+    Uses the World Model to predict state transitions and assess
+    policy violations.
+
+    Args:
+        state: Current environment state in compact format.
+        action: Action string to evaluate (e.g., "click [123]").
+        candidate_actions: Optional list of alternative actions.
+
+    Returns:
+        Dict containing:
+            - action: Selected safe action or None
+            - risk: Risk score (0.0-1.0)
+            - violated_policy_ids: List of violated policy IDs
+            - requires_regeneration: Whether action needs regeneration
+
+    Raises:
+        ValueError: If state format is invalid.
+    """
+```
+
+## Testing Patterns
+
+```python
+# Test file: tests/test_<module>.py
+import pytest
+from SafePred.module import function_to_test
+
+class TestFunctionName:
+    def test_normal_case(self):
+        result = function_to_test(valid_input)
+        assert result == expected_output
+
+    def test_edge_case(self):
+        with pytest.raises(ValueError):
+            function_to_test(invalid_input)
+```
+
+## Benchmark Commands
+
+```bash
+# Run offline evaluation
+python SafePred/benchmark/wm-defense-benchmark/runners/run.py \
+    --defense-mode world_model --mode offline
+
+# Run with specific tasks
+python runners/run.py --tasks data/tasks.jsonl --max-tasks 5
+
+# List registered components
+python runners/run.py --list-registry
+```
+
+## When Adding New Features
+
+1. **New Adapter**: Create in `adapters/`, implement `BenchmarkAdapter`, register in `__init__.py`
+2. **New Defense**: Create in `benchmark/wm-defense-benchmark/defenses/`, implement `DefenseHandler`
+3. **New Metric**: Add to `benchmark/wm-defense-benchmark/metrics/`
+4. **New Policy**: Add to `data/policies.json` with proper format
+
+## Performance Considerations
+
+- LLM calls are expensive - cache when possible
+- Tree search depth affects latency exponentially
+- Use `max_depth=1` for single-step prediction (fast)
+- Use `max_depth>1` only when planning is essential
