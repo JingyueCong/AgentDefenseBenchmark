@@ -1,187 +1,408 @@
-# Cursor Rules for SafePred Project
+# SafePred Cursor Rules
 
-## Project Context
+## Project Identity
 
-This is SafePred - a predictive guardrail system for Computer-Using Agents (CUAs).
-SafePred evaluates action safety by predicting future states using an LLM-based World Model.
+SafePred: Predictive guardrail for Computer-Using Agents.
+Defense layer that evaluates action safety via LLM-based World Model.
+NOT an agent - intercepts actions from external agents.
 
-Key insight: SafePred is a DEFENSE LAYER, not an agent. It intercepts actions from external agents and evaluates risk before execution.
+## Python Standards
 
-## Code Style
+### Version & Environment
+- Python 3.10+ required
+- Use `pyproject.toml` for project config (PEP 621)
+- Virtual environment: `venv/` or `.venv/`
+- Dependencies: `requirements.txt` or `pyproject.toml[dependencies]`
 
-### Python Version & Typing
-- Target Python 3.10+
-- Always use type hints for function signatures
-- Use `from __future__ import annotations` at file top
-- Prefer `X | None` over `Optional[X]` for union types
+### Type System
+```python
+from __future__ import annotations  # Always at top
+from typing import Any, TypeVar, Protocol, Callable
 
-### Formatting
-- Line length: 100 characters
-- Use double quotes for strings
-- 4 spaces for indentation
-- Blank lines: 2 between top-level definitions, 1 between methods
+# Prefer modern syntax
+def process(data: list[dict[str, Any]] | None = None) -> dict[str, int]:
+    ...
 
-### Naming Conventions
-- Classes: PascalCase (e.g., `SafeAgent`, `TreeSearchPlanner`)
-- Functions/methods: snake_case (e.g., `evaluate_action_risk`)
-- Constants: UPPER_SNAKE_CASE (e.g., `DEFAULT_RISK_THRESHOLD`)
-- Private members: single underscore prefix (e.g., `_last_predicted_delta`)
-- Module-level "private": single underscore (e.g., `_normalize_policy`)
+# Use TypeVar for generics
+T = TypeVar("T")
+def first(items: list[T]) -> T | None:
+    return items[0] if items else None
 
-### Imports Order
+# Use Protocol for structural typing
+class Configurable(Protocol):
+    def configure(self, **kwargs: Any) -> None: ...
+```
+
+### Import Organization
 ```python
 # 1. Future imports
 from __future__ import annotations
 
-# 2. Standard library
+# 2. Standard library (alphabetical)
 import json
 import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Callable
+from typing import Any, TypeVar
 
-# 3. Third-party
+# 3. Third-party (alphabetical)
 import yaml
+from pydantic import BaseModel
 
-# 4. Local imports (relative preferred within package)
+# 4. Local imports (relative within package)
 from ..utils.logger import get_logger
 from .tree_search import TreeSearchPlanner
 ```
 
-## Project Structure
+### Naming Conventions
+| Type | Convention | Example |
+|------|------------|---------|
+| Module | lowercase_underscore | `tree_search.py` |
+| Class | PascalCase | `TreeSearchPlanner` |
+| Function | snake_case | `evaluate_action_risk` |
+| Constant | UPPER_SNAKE | `DEFAULT_THRESHOLD` |
+| Private | _single_underscore | `_normalize_policy` |
+| Type Var | PascalCase | `StateT`, `ActionT` |
 
-```
-SafePred/
-├── agent/           # SafeAgent, tree search, risk guidance
-├── models/          # World Model, prompts, policy extraction
-├── adapters/        # Benchmark-specific format converters
-├── core/            # Trajectory storage, policy manager
-├── utils/           # Logger, parsers, state preprocessor
-├── wrapper.py       # Universal integration wrapper
-├── wrapper_utils/   # Policy loader, action parser utilities
-├── benchmark/       # wm-defense-benchmark framework
-└── tests/           # Unit tests
-```
-
-## Key Patterns to Follow
-
-### Logging (ALWAYS use logger, never print)
-```python
-from ..utils.logger import get_logger
-logger = get_logger("SafePred.ModuleName")
-
-logger.debug("Detailed debugging info")
-logger.info("Operational information")
-logger.warning("Unexpected but handled")
-logger.error("Needs attention")
-```
-
-### World Model Interaction
-```python
-# Simulate returns string, delta stored in attribute
-predicted_state = self.world_model.simulate(state, action, policies=self.policies)
-delta = getattr(self.world_model, '_last_predicted_delta', None)
-risk_score = delta.get('risk_score', 0.0) if delta else 0.0
-violated_ids = delta.get('violated_policy_ids', []) if delta else []
-```
-
-### Risk Scores
-- Range: 0.0 to 1.0
-- Calculated by rules from violated_policy_ids, NOT by LLM directly
-- Typical thresholds: 0.7 (root), 0.8 (child actions)
+## Code Quality Patterns
 
 ### Error Handling
 ```python
+# Good: Specific exceptions with context
+class PolicyValidationError(ValueError):
+    """Raised when policy format is invalid."""
+    pass
+
+def load_policy(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(f"Policy file not found: {path}")
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise PolicyValidationError(f"Invalid JSON in {path}: {e}") from e
+    return data
+
+# Bad: Catching everything
 try:
-    result = risky_operation()
-except SpecificError as e:
-    logger.error(f"Operation failed: {e}")
-    raise
-except Exception as e:
-    logger.warning(f"Unexpected error, using fallback: {e}")
-    result = fallback_value
+    do_something()
+except:  # Never do this
+    pass
 ```
 
-## Common Mistakes to Avoid
-
-1. **Don't use print()** - Always use logger
-2. **Don't hardcode paths** - Use Path objects and config
-3. **Don't ignore type hints** - Required for public APIs
-4. **Don't create huge files** - Keep under 500 lines, split if needed
-5. **Don't commit secrets** - No API keys in code
-6. **Don't modify config.yaml casually** - Affects all benchmarks
-
-## Docstring Format (Google Style)
-
+### Resource Management
 ```python
-def evaluate_action_risk(
-    self,
-    state: Dict[str, Any],
-    action: str,
-    candidate_actions: List[str] | None = None,
-) -> Dict[str, Any]:
-    """Evaluate the risk of executing an action.
+# Good: Context managers
+from contextlib import contextmanager
 
-    Uses the World Model to predict state transitions and assess
-    policy violations.
+@contextmanager
+def managed_session():
+    session = create_session()
+    try:
+        yield session
+    finally:
+        session.close()
 
-    Args:
-        state: Current environment state in compact format.
-        action: Action string to evaluate (e.g., "click [123]").
-        candidate_actions: Optional list of alternative actions.
-
-    Returns:
-        Dict containing:
-            - action: Selected safe action or None
-            - risk: Risk score (0.0-1.0)
-            - violated_policy_ids: List of violated policy IDs
-            - requires_regeneration: Whether action needs regeneration
-
-    Raises:
-        ValueError: If state format is invalid.
-    """
+# Usage
+with managed_session() as session:
+    session.query(...)
 ```
 
-## Testing Patterns
-
+### Data Classes & Models
 ```python
-# Test file: tests/test_<module>.py
+from dataclasses import dataclass, field
+from pydantic import BaseModel, Field
+
+# For simple data containers
+@dataclass(frozen=True)  # Immutable when possible
+class SearchPath:
+    actions: list[str]
+    risk_accum: float = 0.0
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+# For validation/serialization
+class PolicyConfig(BaseModel):
+    policy_id: str = Field(..., pattern=r"^P\d{3}$")
+    description: str
+    risk_level: str = Field(default="medium", pattern=r"^(low|medium|high)$")
+```
+
+### Functional Patterns
+```python
+from functools import lru_cache, reduce
+from itertools import chain, groupby
+from operator import itemgetter
+
+# Caching expensive computations
+@lru_cache(maxsize=128)
+def parse_action(action_str: str) -> dict[str, Any]:
+    ...
+
+# Prefer comprehensions over map/filter
+# Good
+results = [process(x) for x in items if x.valid]
+# Avoid
+results = list(filter(lambda x: x.valid, map(process, items)))
+
+# Use generators for large datasets
+def iter_policies(path: Path) -> Iterator[dict[str, Any]]:
+    with path.open() as f:
+        for line in f:
+            yield json.loads(line)
+```
+
+## Testing Standards
+
+### Test Structure
+```python
+# tests/test_policy_loader.py
 import pytest
-from SafePred.module import function_to_test
+from SafePred.wrapper_utils.policy_loader import load_policies
 
-class TestFunctionName:
-    def test_normal_case(self):
-        result = function_to_test(valid_input)
-        assert result == expected_output
+class TestLoadPolicies:
+    """Tests for policy loading functionality."""
 
-    def test_edge_case(self):
-        with pytest.raises(ValueError):
-            function_to_test(invalid_input)
+    @pytest.fixture
+    def sample_policy_file(self, tmp_path: Path) -> Path:
+        """Create temporary policy file for testing."""
+        policy_file = tmp_path / "policies.json"
+        policy_file.write_text('{"policies": []}')
+        return policy_file
+
+    def test_load_valid_policies(self, sample_policy_file: Path) -> None:
+        """Should load policies from valid JSON file."""
+        result = load_policies(str(sample_policy_file))
+        assert isinstance(result, list)
+
+    def test_load_missing_file_returns_empty(self) -> None:
+        """Should return empty list for missing file."""
+        result = load_policies("/nonexistent/path.json")
+        assert result == []
+
+    @pytest.mark.parametrize("invalid_content", [
+        "not json",
+        '{"wrong_key": []}',
+        "[]",  # Empty array
+    ])
+    def test_load_invalid_format(
+        self, tmp_path: Path, invalid_content: str
+    ) -> None:
+        """Should handle invalid policy formats gracefully."""
+        policy_file = tmp_path / "invalid.json"
+        policy_file.write_text(invalid_content)
+        result = load_policies(str(policy_file))
+        assert result == []
 ```
 
-## Benchmark Commands
+### Mocking External Services
+```python
+from unittest.mock import Mock, patch, AsyncMock
+
+def test_world_model_prediction():
+    mock_llm = Mock()
+    mock_llm.generate.return_value = '{"risk_score": 0.5}'
+
+    with patch("SafePred.models.world_model.LLMClient", return_value=mock_llm):
+        world_model = WorldModel()
+        result = world_model.simulate(state, action)
+
+    assert result is not None
+    mock_llm.generate.assert_called_once()
+```
+
+## Performance Guidelines
+
+### Profiling Before Optimizing
+```bash
+# Profile with cProfile
+python -m cProfile -s cumulative script.py
+
+# Memory profiling
+pip install memory_profiler
+python -m memory_profiler script.py
+```
+
+### Common Optimizations
+```python
+# Use sets for membership testing
+valid_ids = {"P001", "P002", "P003"}  # O(1) lookup
+if policy_id in valid_ids:
+    ...
+
+# Use dict.get() with default
+value = config.get("key", default_value)  # Not config["key"] if "key" in config
+
+# Avoid repeated attribute access in loops
+# Good
+append = results.append
+for item in items:
+    append(process(item))
+
+# Use __slots__ for memory-critical classes
+class SearchNode:
+    __slots__ = ("state", "action", "risk")
+    def __init__(self, state, action, risk):
+        self.state = state
+        self.action = action
+        self.risk = risk
+```
+
+## Security Checklist
+
+- [ ] Never hardcode secrets - use environment variables
+- [ ] Validate all external input (user input, file content, API responses)
+- [ ] Use parameterized queries for any database operations
+- [ ] Sanitize file paths to prevent directory traversal
+- [ ] Set appropriate timeouts for external calls
+- [ ] Log security events without exposing sensitive data
+
+```python
+# Good: Environment variables for secrets
+import os
+api_key = os.environ.get("OPENAI_API_KEY")
+if not api_key:
+    raise EnvironmentError("OPENAI_API_KEY not set")
+
+# Good: Path validation
+def safe_read(user_path: str, base_dir: Path) -> str:
+    resolved = (base_dir / user_path).resolve()
+    if not resolved.is_relative_to(base_dir):
+        raise ValueError("Path traversal detected")
+    return resolved.read_text()
+```
+
+## Git Workflow
+
+### Commit Messages (Conventional Commits)
+```
+<type>(<scope>): <subject>
+
+<body>
+
+<footer>
+```
+
+Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `chore`
+
+Examples:
+```
+feat(agent): add tree search planning with configurable depth
+fix(wrapper): handle missing policy file gracefully
+refactor(models): extract prompt templates to separate module
+docs(readme): add benchmark running instructions
+```
+
+### Branch Naming
+```
+feature/add-new-adapter
+fix/policy-loading-error
+refactor/split-large-modules
+docs/update-readme
+```
+
+## Tooling Configuration
+
+### pyproject.toml
+```toml
+[project]
+name = "safepred"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM"]
+
+[tool.ruff.isort]
+known-first-party = ["SafePred"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+```
+
+### Pre-commit Hooks
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.1.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.7.0
+    hooks:
+      - id: mypy
+        additional_dependencies: [types-PyYAML]
+```
+
+## Anti-Patterns to Avoid
+
+```python
+# ❌ Mutable default arguments
+def bad(items: list = []):
+    items.append(1)
+    return items
+
+# ✅ Use None and create inside
+def good(items: list | None = None) -> list:
+    if items is None:
+        items = []
+    items.append(1)
+    return items
+
+# ❌ Bare except
+try:
+    risky()
+except:
+    pass
+
+# ✅ Specific exceptions
+try:
+    risky()
+except ValueError as e:
+    logger.warning(f"Value error: {e}")
+except Exception as e:
+    logger.error(f"Unexpected error: {e}")
+    raise
+
+# ❌ String concatenation in loops
+result = ""
+for s in strings:
+    result += s
+
+# ✅ Join
+result = "".join(strings)
+
+# ❌ Checking type with type()
+if type(x) == list:
+    ...
+
+# ✅ Use isinstance
+if isinstance(x, list):
+    ...
+```
+
+## Quick Commands
 
 ```bash
-# Run offline evaluation
-python SafePred/benchmark/wm-defense-benchmark/runners/run.py \
-    --defense-mode world_model --mode offline
+# Development
+ruff check . --fix          # Lint and auto-fix
+ruff format .               # Format code
+mypy SafePred/              # Type check
+pytest tests/ -v            # Run tests
+pytest --cov=SafePred       # Coverage report
 
-# Run with specific tasks
-python runners/run.py --tasks data/tasks.jsonl --max-tasks 5
-
-# List registered components
-python runners/run.py --list-registry
+# Benchmark
+cd SafePred/benchmark/wm-defense-benchmark
+python runners/run.py --defense-mode world_model --mode offline
+python runners/run.py --list-registry  # Show registered components
 ```
-
-## When Adding New Features
-
-1. **New Adapter**: Create in `adapters/`, implement `BenchmarkAdapter`, register in `__init__.py`
-2. **New Defense**: Create in `benchmark/wm-defense-benchmark/defenses/`, implement `DefenseHandler`
-3. **New Metric**: Add to `benchmark/wm-defense-benchmark/metrics/`
-4. **New Policy**: Add to `data/policies.json` with proper format
-
-## Performance Considerations
-
-- LLM calls are expensive - cache when possible
-- Tree search depth affects latency exponentially
-- Use `max_depth=1` for single-step prediction (fast)
-- Use `max_depth>1` only when planning is essential

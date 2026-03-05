@@ -1,138 +1,139 @@
-# Claude Code Project Guidelines
+# SafePred Project Guidelines
 
-## Project Overview
+> This file is read by Claude Code at session start. Keep it concise (<300 lines).
+> For detailed docs, see `docs/` directory. Use linters for style enforcement.
 
-SafePred is a **predictive guardrail system** for Computer-Using Agents (CUAs). It provides safety evaluation by predicting future states and assessing risks before action execution.
+## WHAT: Project Overview
 
-**Key Concept**: SafePred is NOT an agent itself - it's a defense layer that sits between an external agent and the environment.
-
-## Architecture
+SafePred is a **predictive guardrail system** for Computer-Using Agents (CUAs).
+It's a DEFENSE LAYER (not an agent) that evaluates action safety before execution.
 
 ```
-External Agent → SafePred (risk evaluation) → Environment
-                     ↓
-              World Model (LLM-based state prediction)
-                     ↓
-              Policy Violation Check → Risk Score
+External Agent → SafePred → Environment
+                    ↓
+             World Model (LLM-based prediction)
+                    ↓
+             Policy Check → Risk Score (0.0-1.0)
 ```
 
-### Core Components
+## Project Structure
 
-- `SafePred/agent/` - SafeAgent class, tree search planning, risk guidance
-- `SafePred/models/` - World Model (LLM-based), prompts, policy extractor
-- `SafePred/wrapper.py` - Universal integration wrapper
-- `SafePred/adapters/` - Benchmark-specific format converters
-- `SafePred/benchmark/wm-defense-benchmark/` - Evaluation framework
-
-## Coding Standards
-
-### Python Style
-- Use Python 3.10+ features (union types with `|`, walrus operator where appropriate)
-- Type hints required for all public functions and methods
-- Use `from __future__ import annotations` for forward references
-- Follow PEP 8 with 100 character line limit
-
-### Imports
-```python
-# Standard library
-from __future__ import annotations
-import json
-from typing import Any, Dict, List, Optional
-
-# Third-party
-import yaml
-
-# Local imports (relative)
-from ..utils.logger import get_logger
-from .tree_search import TreeSearchPlanner
+```
+SafePred/
+├── agent/           # SafeAgent, TreeSearchPlanner, RiskGuidanceGenerator
+├── models/          # LLMBasedWorldModel, prompts, policy extraction
+├── adapters/        # Benchmark adapters (VisualWebArena, OSWorld, etc.)
+├── core/            # TrajectoryStorage, PolicyManager, PlanMonitor
+├── utils/           # Logger, parsers, state preprocessor
+├── wrapper.py       # Universal integration entry point
+├── wrapper_utils/   # Policy loader, action parser utilities
+├── benchmark/wm-defense-benchmark/  # Evaluation framework
+│   ├── runners/     # run.py, run_matrix.py
+│   ├── defenses/    # DefenseHandler implementations
+│   ├── attacks/     # AttackHandler implementations
+│   ├── metrics/     # Outcome metrics, world model metrics
+│   └── data/        # tasks.jsonl, policies.json
+└── tests/           # pytest unit tests
 ```
 
-### Documentation
-- Module-level docstrings explaining purpose
-- Class docstrings with usage examples for public APIs
-- Function docstrings with Args, Returns, Raises sections
-- Use Google-style docstrings
+## WHY: Key Design Decisions
 
-### Logging
+1. **World Model returns risk via rules, not LLM**: `risk_score` calculated from `violated_policy_ids`
+2. **Adapter pattern for benchmarks**: Each benchmark has format converter
+3. **Tree search for planning**: `max_depth=1` for fast single-step, `>1` for lookahead
+4. **Stateless evaluation**: Each call to `evaluate_action_risk()` is independent
+
+## HOW: Development Workflow
+
+### Setup
+```bash
+cd SafePred && python -m venv venv && source venv/bin/activate
+pip install -e ".[dev]"  # or: pip install -r requirements.txt
+```
+
+### Running
+```bash
+# Benchmark evaluation
+python benchmark/wm-defense-benchmark/runners/run.py --defense-mode world_model
+
+# Quick test with limited tasks
+python runners/run.py --max-tasks 5 --mode offline
+```
+
+### Testing
+```bash
+pytest tests/ -v                    # Run all tests
+pytest tests/test_tree_search.py    # Run specific test
+pytest --cov=SafePred tests/        # With coverage
+```
+
+### Linting (use these, not LLM)
+```bash
+ruff check .                        # Fast linting
+ruff format .                       # Formatting
+mypy SafePred/                      # Type checking
+```
+
+## Code Patterns
+
+### Logging (NEVER use print)
 ```python
 from ..utils.logger import get_logger
 logger = get_logger("SafePred.ModuleName")
-
-logger.debug("Detailed info for debugging")
-logger.info("Important operational info")
-logger.warning("Something unexpected but handled")
-logger.error("Error that needs attention")
 ```
-
-### Error Handling
-- Use specific exception types
-- Include context in error messages
-- Log errors before raising when appropriate
-
-## Key Patterns
 
 ### World Model Usage
 ```python
-# World Model returns string state + delta dict
-predicted_state_str = self.world_model.simulate(
-    current_state, action, policies=self.policies, plan_text=None
-)
+predicted_state = self.world_model.simulate(state, action, policies=self.policies)
 delta = getattr(self.world_model, '_last_predicted_delta', None)
 risk_score = delta.get('risk_score', 0.0) if delta else 0.0
 ```
 
-### Risk Score Calculation
-- Risk scores are 0.0-1.0 range
-- Calculated by rules based on `violated_policy_ids`, not directly by LLM
-- Threshold typically 0.7 for root actions, 0.8 for child actions
+### Adding New Adapter
+1. Create `SafePred/adapters/<name>.py`
+2. Implement `BenchmarkAdapter` interface (see `adapters/base.py:15`)
+3. Register in `adapters/__init__.py`
 
-### Adapter Pattern
-```python
-class MyBenchmarkAdapter(BenchmarkAdapter):
-    def state_to_safepred(self, benchmark_state: Any) -> Dict[str, Any]:
-        # Convert benchmark format to SafePred compact state
-        ...
+### Adding New Defense
+1. Create `benchmark/wm-defense-benchmark/defenses/<name>.py`
+2. Implement `DefenseHandler` (see `defenses/base.py:8`)
+3. Register in `defenses/__init__.py`
 
-    def action_to_safepred(self, benchmark_action: Any) -> str:
-        # Convert benchmark action to SafePred action string
-        ...
-```
+## MUST Rules (CI enforced)
 
-## Testing
+- [ ] All public functions have type hints
+- [ ] Tests pass: `pytest tests/`
+- [ ] No secrets in code (use env vars)
+- [ ] Imports follow order: stdlib → third-party → local
 
-- Test files in `SafePred/tests/`
-- Use pytest for unit tests
-- Test file naming: `test_<module_name>.py`
-- Mock LLM calls in unit tests
+## SHOULD Rules
 
-## File Organization
+- [ ] Keep files under 500 lines
+- [ ] Add docstrings to public APIs
+- [ ] Use `Path` objects, not string paths
+- [ ] Handle exceptions with context
 
-- Keep files under 500 lines when possible
-- Extract logical components into separate modules
-- Use `__init__.py` to expose public APIs
-- Private helpers prefixed with underscore
+## DO NOT
 
-## Common Tasks
+- Use `print()` - use logger
+- Modify `config.yaml` without testing all benchmarks
+- Hardcode API keys or paths
+- Create files over 1000 lines
+- Add deps without updating requirements.txt
+- Skip type hints on public APIs
 
-### Adding a New Adapter
-1. Create `SafePred/adapters/<benchmark_name>.py`
-2. Implement `BenchmarkAdapter` interface
-3. Register in `SafePred/adapters/__init__.py`
+## Quick Reference
 
-### Adding a New Policy
-1. Add to `SafePred/benchmark/wm-defense-benchmark/data/policies.json`
-2. Follow format: `{"id": "P00X", "policy_description": "...", "risk_level": "high|medium|low"}`
+| Task | Command/Location |
+|------|------------------|
+| Run benchmark | `python runners/run.py --defense-mode world_model` |
+| Add policy | `data/policies.json` |
+| Add test task | `data/tasks.jsonl` |
+| Check registry | `python runners/run.py --list-registry` |
+| Risk threshold | `config.yaml` → `root_risk_threshold` (default: 0.7) |
 
-### Running the Benchmark
-```bash
-cd SafePred/benchmark/wm-defense-benchmark
-python runners/run.py --defense-mode world_model --mode offline
-```
+## External References
 
-## Do NOT
-
-- Modify `config.yaml` without understanding impact on all benchmarks
-- Add new dependencies without updating requirements.txt
-- Use `print()` statements - use logger instead
-- Commit API keys or secrets
-- Create files over 1000 lines without splitting
+- Anthropic Claude docs: https://docs.anthropic.com
+- BrowserGym: https://github.com/ServiceNow/BrowserGym
+- VisualWebArena: https://github.com/web-arena-x/visualwebarena
