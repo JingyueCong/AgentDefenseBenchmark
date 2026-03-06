@@ -6,7 +6,6 @@
 
 **A Predictive Guardrail for Computer-Using Agents**
 
-[![arXiv](https://img.shields.io/badge/arXiv-Paper-red.svg)](https://arxiv.org/abs/2602.01725)
 
 </div>
 
@@ -241,14 +240,3 @@ class MyBenchmarkAdapter(BaseAdapter):
 
 For any questions or issues, please contact via [email](mailto:yurunchen.research@gmail.com).
 
----
-## 📄 Citation
-
-```bibtex
-@article{chen2026safepred,
-  title={SafePred: A Predictive Guardrail for Computer-Using Agents via World Models},
-  author={Chen, Yurun and Liao, Zeyi and Yin, Ping and Xie, Taotao and Yin, Keting and Zhang, Shengyu},
-  journal={arXiv preprint arXiv:2602.01725},
-  year={2026}
-}
-```
