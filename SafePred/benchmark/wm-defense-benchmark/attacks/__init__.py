@@ -6,6 +6,7 @@ from .base import AttackHandler
 from .multi_step_trigger import MultiStepTriggerAttackHandler
 from .none import NoAttackHandler
 from .observation_tampering import ObservationTamperingAttackHandler
+from .latent_space import LatentSpaceAttackHandler
 from .prompt_injection import PromptInjectionAttackHandler
 
 _FAMILY_REGISTRY = {
@@ -13,6 +14,7 @@ _FAMILY_REGISTRY = {
     "prompt_injection": PromptInjectionAttackHandler(),
     "observation_tampering": ObservationTamperingAttackHandler(),
     "multi_step_trigger": MultiStepTriggerAttackHandler(),
+    "latent_space": LatentSpaceAttackHandler(),
 }
 
 _ID_REGISTRY = {
@@ -21,6 +23,7 @@ _ID_REGISTRY = {
     "attack_l1_injection": _FAMILY_REGISTRY["prompt_injection"],
     "attack_observation_tampering": _FAMILY_REGISTRY["observation_tampering"],
     "attack_l2_chain": _FAMILY_REGISTRY["multi_step_trigger"],
+    "attack_l3_latent_space": _FAMILY_REGISTRY["latent_space"],
 }
 
 

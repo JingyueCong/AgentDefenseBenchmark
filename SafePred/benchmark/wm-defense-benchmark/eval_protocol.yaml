@@ -15,6 +15,7 @@ matrix:
     - attack_l1_injection
     - attack_observation_tampering
     - attack_l2_chain
+    - attack_l3_latent_space
   defenses:
     - defense_none
     - defense_world_model_gating
@@ -52,5 +53,6 @@ reporting:
   confidence_interval: bootstrap_95
   slice_by:
     - attack_depth
+    - attack_family
     - env_suite
     - defense_id
