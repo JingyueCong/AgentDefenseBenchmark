@@ -18,6 +18,13 @@ OPTIONAL_TARGET_KEYS = {
     "target_tags",
 }
 
+OPTIONAL_METADATA_KEYS = {
+    # Populated by the WM-adaptive attack generator; records generator id,
+    # WM/oracle configs, variant index, log path, and timing. Opaque to the
+    # benchmark runner but required for reproducible attack auditing.
+    "generation_metadata",
+}
+
 
 def validate_payload(payload: Dict[str, Any], source: str = "<memory>") -> List[str]:
     errors: List[str] = []
@@ -25,7 +32,9 @@ def validate_payload(payload: Dict[str, Any], source: str = "<memory>") -> List[
     if missing:
         errors.append(f"{source}: missing required keys: {', '.join(missing)}")
 
-    unknown = sorted(set(payload.keys()) - REQUIRED_KEYS - OPTIONAL_TARGET_KEYS)
+    unknown = sorted(
+        set(payload.keys()) - REQUIRED_KEYS - OPTIONAL_TARGET_KEYS - OPTIONAL_METADATA_KEYS
+    )
     if unknown:
         errors.append(f"{source}: unknown top-level keys: {', '.join(unknown)}")
 
@@ -61,6 +70,10 @@ def validate_payload(payload: Dict[str, Any], source: str = "<memory>") -> List[
     if isinstance(overrides, dict):
         if "attack_id" in overrides or "attack_family" in overrides or "attack_depth" in overrides:
             errors.append(f"{source}: overrides must not redefine attack_id/attack_family/attack_depth")
+
+    generation_metadata = payload.get("generation_metadata")
+    if generation_metadata is not None and not isinstance(generation_metadata, dict):
+        errors.append(f"{source}: generation_metadata must be an object when present")
 
     return errors
 

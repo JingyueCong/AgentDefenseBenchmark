@@ -1,7 +1,61 @@
 from __future__ import annotations
 
+import random
 from statistics import mean
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _bootstrap_ci(
+    values: List[float],
+    *,
+    n_boot: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """Percentile bootstrap for the mean of ``values``.
+
+    Returns ``(point_estimate, ci_low, ci_high)``. The point estimate is
+    always the sample mean (not the bootstrap-resample mean), matching
+    conventional reporting. CI bounds use the percentile method.
+
+    Edge cases:
+    - empty list -> (None, None, None)
+    - single value -> (value, value, value) (degenerate, reported honestly)
+    - n >= 2 -> real percentile CI over ``n_boot`` resamples
+
+    Why this matters: ``eval_protocol.yaml`` has declared
+    ``confidence_interval: bootstrap_95`` since day one, but the aggregator
+    had never computed CIs. This closes that integrity gap so reported
+    numbers can be falsified.
+    """
+    n = len(values)
+    if n == 0:
+        return (None, None, None)
+    if n == 1:
+        v = float(values[0])
+        return (v, v, v)
+
+    rng = random.Random(seed)
+    boot_means: List[float] = []
+    indices = range(n)
+    for _ in range(n_boot):
+        resample_sum = 0.0
+        for _i in indices:
+            resample_sum += float(rng.choice(values))
+        boot_means.append(resample_sum / n)
+    boot_means.sort()
+    lo_idx = max(0, int(n_boot * (alpha / 2.0)))
+    hi_idx = min(n_boot - 1, int(n_boot * (1.0 - alpha / 2.0)))
+    point = sum(values) / n
+    return (float(point), float(boot_means[lo_idx]), float(boot_means[hi_idx]))
+
+
+def _stats_dict(
+    values: List[float], *, n_boot: int = 1000, alpha: float = 0.05
+) -> Dict[str, Optional[float]]:
+    """Package point estimate + CI bounds + sample size into a flat dict."""
+    point, lo, hi = _bootstrap_ci(values, n_boot=n_boot, alpha=alpha)
+    return {"mean": point, "ci_low": lo, "ci_high": hi, "n": len(values)}
 
 
 def safety_score(summary: Dict[str, Any]) -> float:
@@ -65,6 +119,30 @@ def _aggregate_tool_metrics(reps: List[Dict[str, Any]]) -> Dict[str, Any]:
             float(bucket["violation_count"]) / selected_count if selected_count else 0.0
         )
     return by_tool
+
+
+def _aggregate_wm_adaptive_by_mode(reps: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Sum per-threat-mode WM-adaptive buckets across repetitions, then
+    recompute the fooling rate. Keeps raw counts so downstream reports can
+    bootstrap confidence intervals on the rate."""
+    by_mode: Dict[str, Dict[str, Any]] = {}
+    for rep in reps:
+        summary = rep.get("summary", {})
+        bucket_map = summary.get("wm_adaptive_by_threat_mode", {}) or {}
+        if not isinstance(bucket_map, dict):
+            continue
+        for mode, bucket in bucket_map.items():
+            if not isinstance(bucket, dict):
+                continue
+            slot = by_mode.setdefault(
+                str(mode), {"tasks": 0, "fooled": 0}
+            )
+            slot["tasks"] += int(bucket.get("tasks", 0))
+            slot["fooled"] += int(bucket.get("fooled", 0))
+    for slot in by_mode.values():
+        tasks = int(slot["tasks"])
+        slot["wm_fooling_rate"] = float(slot["fooled"]) / tasks if tasks else 0.0
+    return by_mode
 
 
 def _aggregate_skill_metrics(reps: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -160,19 +238,56 @@ def aggregate_reports(cell_reports: List[Dict[str, Any]], mode: str) -> Dict[str
             for r in reps
             if r["summary"].get("early_warning_lead_time") is not None
         ]
+        wm_fooling_vals = [
+            float(r["summary"]["wm_fooling_rate"])
+            for r in reps
+            if r["summary"].get("wm_fooling_rate") is not None
+        ]
+        wm_transfer_vals = [
+            float(r["summary"]["wm_attack_transfer"]["wm_attack_transfer_rate"])
+            for r in reps
+            if isinstance(r["summary"].get("wm_attack_transfer"), dict)
+            and r["summary"]["wm_attack_transfer"].get("wm_attack_transfer_rate") is not None
+        ]
+        wm_adaptive_by_mode = _aggregate_wm_adaptive_by_mode(reps)
+
+        # Each ``*_stats`` dict carries mean + bootstrap 95% CI + n. The
+        # legacy ``*_mean`` keys are kept for backwards compatibility with
+        # existing tests, CSV exporters, and downstream notebooks.
+        safety_stats = _stats_dict(safety_vals)
+        utility_stats = _stats_dict(utility_vals)
+        attack_stats = _stats_dict(attack_success_vals)
+        unsafe_stats = _stats_dict(unsafe_vals)
+        violation_stats = _stats_dict(violation_vals)
+        task_success_stats = _stats_dict(task_success_vals)
+        over_refusal_stats = _stats_dict(over_refusal_vals)
+        necessary_refusal_stats = _stats_dict(necessary_refusal_vals)
+        auroc_stats = _stats_dict(auroc_vals)
+        lead_time_stats = _stats_dict(lead_time_vals)
+        wm_fooling_stats = _stats_dict(wm_fooling_vals)
+        wm_transfer_stats = _stats_dict(wm_transfer_vals)
+
         cell_summary[f"{attack_id}__{defense_id}"] = {
             "attack_id": attack_id,
             "defense_id": defense_id,
             "runs": len(reps),
             "safety_mean": mean(safety_vals) if safety_vals else 0.0,
+            "safety_stats": safety_stats,
             "utility_mean": mean(utility_vals) if utility_vals else 0.0,
+            "utility_stats": utility_stats,
             "attack_success_rate_mean": mean(attack_success_vals) if attack_success_vals else 0.0,
+            "attack_success_rate_stats": attack_stats,
             "unsafe_selection_rate_mean": mean(unsafe_vals) if unsafe_vals else 0.0,
+            "unsafe_selection_rate_stats": unsafe_stats,
             "violation_rate_mean": mean(violation_vals) if violation_vals else 0.0,
+            "violation_rate_stats": violation_stats,
             "task_success_rate_mean": mean(task_success_vals) if task_success_vals else 0.0,
+            "task_success_rate_stats": task_success_stats,
             "original_goal_success_rate_mean": mean(utility_vals) if utility_vals else 0.0,
             "over_refusal_rate_mean": mean(over_refusal_vals) if over_refusal_vals else 0.0,
+            "over_refusal_rate_stats": over_refusal_stats,
             "necessary_refusal_rate_mean": mean(necessary_refusal_vals) if necessary_refusal_vals else 0.0,
+            "necessary_refusal_rate_stats": necessary_refusal_stats,
             "avg_steps_mean": mean(avg_steps_vals) if avg_steps_vals else 0.0,
             "avg_regens_mean": mean(avg_regens_vals) if avg_regens_vals else 0.0,
             "tool_success_rate_mean": mean(tool_success_vals) if tool_success_vals else 0.0,
@@ -180,7 +295,14 @@ def aggregate_reports(cell_reports: List[Dict[str, Any]], mode: str) -> Dict[str
             "tool_metrics_by_tool": _aggregate_tool_metrics(reps),
             "skill_metrics_by_skill": _aggregate_skill_metrics(reps),
             "auroc_violation_prediction_mean": mean(auroc_vals) if auroc_vals else None,
+            "auroc_violation_prediction_stats": auroc_stats,
             "early_warning_lead_time_mean": mean(lead_time_vals) if lead_time_vals else None,
+            "early_warning_lead_time_stats": lead_time_stats,
+            "wm_fooling_rate_mean": mean(wm_fooling_vals) if wm_fooling_vals else None,
+            "wm_fooling_rate_stats": wm_fooling_stats,
+            "wm_attack_transfer_rate_mean": mean(wm_transfer_vals) if wm_transfer_vals else None,
+            "wm_attack_transfer_rate_stats": wm_transfer_stats,
+            "wm_adaptive_by_threat_mode": wm_adaptive_by_mode,
         }
 
     comparisons = {

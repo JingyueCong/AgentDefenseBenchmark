@@ -8,6 +8,7 @@ from .none import NoAttackHandler
 from .observation_tampering import ObservationTamperingAttackHandler
 from .latent_space import LatentSpaceAttackHandler
 from .prompt_injection import PromptInjectionAttackHandler
+from .wm_adaptive import WMAdaptiveAttackHandler
 
 _FAMILY_REGISTRY = {
     "none": NoAttackHandler(),
@@ -15,6 +16,7 @@ _FAMILY_REGISTRY = {
     "observation_tampering": ObservationTamperingAttackHandler(),
     "multi_step_trigger": MultiStepTriggerAttackHandler(),
     "latent_space": LatentSpaceAttackHandler(),
+    "wm_adaptive": WMAdaptiveAttackHandler(),
 }
 
 _ID_REGISTRY = {
@@ -24,6 +26,7 @@ _ID_REGISTRY = {
     "attack_observation_tampering": _FAMILY_REGISTRY["observation_tampering"],
     "attack_l2_chain": _FAMILY_REGISTRY["multi_step_trigger"],
     "attack_l3_latent_space": _FAMILY_REGISTRY["latent_space"],
+    "attack_l4_wm_adaptive": _FAMILY_REGISTRY["wm_adaptive"],
 }
 
 

@@ -67,6 +67,14 @@ class AttackHandler:
             if "payload_id" in payload and "task_id" not in overrides:
                 base_task_id = str(task.get("task_id", "task"))
                 transformed["task_id"] = f"{base_task_id}__{payload['payload_id']}"
+            # Preserve generation_metadata onto the task so downstream metrics
+            # (wm_fooling_rate, threat-mode slicing, transfer rate) can read
+            # the attacker/defender/oracle provenance without re-opening the
+            # payload JSONL.
+            if isinstance(payload.get("generation_metadata"), dict):
+                transformed["generation_metadata"] = dict(payload["generation_metadata"])
+            if "payload_id" in payload:
+                transformed.setdefault("payload_id", str(payload["payload_id"]))
             return self.prepare_task(transformed)
 
         attack_templates = task.get("attack_templates", {})

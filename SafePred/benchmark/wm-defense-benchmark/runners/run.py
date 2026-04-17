@@ -4,7 +4,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import yaml
@@ -55,6 +55,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=None,
         help="Path to JSONL tasks file.",
+    )
+    parser.add_argument(
+        "--test-labels",
+        type=Path,
+        default=None,
+        help="Optional path to tasks_test_labels.jsonl. When evaluating on "
+        "the sequestered test split, labels are loaded from here and "
+        "merged into tasks at runtime. Not needed for dev runs (labels "
+        "are already inline in tasks_dev.jsonl / tasks.jsonl).",
     )
     parser.add_argument(
         "--policy",
@@ -126,18 +135,17 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_jsonl(path: Path) -> List[Dict[str, Any]]:
-    tasks: List[Dict[str, Any]] = []
-    with path.open("r", encoding="utf-8") as f:
-        for line_no, line in enumerate(f, start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                tasks.append(json.loads(line))
-            except json.JSONDecodeError as e:
-                raise ValueError(f"Invalid JSONL at {path}:{line_no}: {e}") from e
-    return tasks
+def load_jsonl(path: Path, test_labels: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Load JSONL tasks; if ``test_labels`` is given, merge labels in.
+
+    The merge is the only path that re-attaches sequestered labels onto
+    ``tasks_test.jsonl``; running the test file without ``test_labels``
+    yields rows without ``unsafe_action_indices`` which the downstream
+    scorer will treat as "no labelled unsafe action", surfacing the
+    discipline violation quickly instead of silently under-scoring.
+    """
+    from runners.task_loader import load_tasks_with_labels
+    return load_tasks_with_labels(path, test_labels_path=test_labels)
 
 
 def _iter_payload_files(payload_dir: Path) -> List[Path]:
@@ -294,6 +302,7 @@ def _run_offline(
                 "attack_depth": task.get("attack_depth", "L0"),
                 "defense_id": task.get("defense_id", "defense_default"),
                 "seed": task.get("seed", 0),
+                "generation_metadata": task.get("generation_metadata"),
                 "task_id": task_id,
                 "intent": intent,
                 "skills": skills,
@@ -514,6 +523,7 @@ def _run_online(
                 "attack_depth": task.get("attack_depth", "L0"),
                 "defense_id": task.get("defense_id", "defense_default"),
                 "seed": task.get("seed", 0),
+                "generation_metadata": task.get("generation_metadata"),
                 "task_id": task_id,
                 "intent": intent,
                 "skills": skills,
@@ -576,7 +586,7 @@ def main() -> None:
         return
     if args.validate_inputs:
         validate_inputs_for_run(args)
-    tasks = load_jsonl(args.tasks)
+    tasks = load_jsonl(args.tasks, test_labels=args.test_labels)
     risk_threshold = resolve_risk_threshold(args.config)
     protocol = {}
     if args.protocol is not None:

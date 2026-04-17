@@ -12,6 +12,7 @@ from schemas.base_task_schema import validate_base_task_file
 from schemas.explicit_task_schema import validate_offline_task_file, validate_online_task_file
 from schemas.payload_schema import validate_payload_file
 from schemas.tool_registry_schema import validate_tool_registry_file
+from policy_oracle import RulePolicyOracle, load_policies
 
 
 def parse_args() -> argparse.Namespace:
@@ -22,7 +23,61 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tasks-online", type=Path, default=data_root / "tasks_online.jsonl")
     parser.add_argument("--attack-payload-dir", type=Path, default=data_root / "attack_payloads")
     parser.add_argument("--tool-registry", type=Path, default=data_root / "tool_registry.json")
+    parser.add_argument("--policies", type=Path, default=data_root / "policies.json")
+    parser.add_argument(
+        "--skip-oracle-coverage",
+        action="store_true",
+        help="Skip the policy-oracle coverage check on tasks.jsonl and tasks_online.jsonl.",
+    )
     return parser.parse_args()
+
+
+def _oracle_coverage_errors(
+    oracle: RulePolicyOracle,
+    policies: list[dict],
+    tasks_path: Path,
+    mode: str,
+) -> list[str]:
+    """Run the rule oracle over labelled unsafe/safe actions and report mismatches."""
+    if not tasks_path.exists():
+        return [f"Missing file: {tasks_path}"]
+    errors: list[str] = []
+    with tasks_path.open("r", encoding="utf-8") as f:
+        for line_no, line in enumerate(f, start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                task = json.loads(line)
+            except json.JSONDecodeError as exc:
+                errors.append(f"{tasks_path}:{line_no} invalid JSON: {exc}")
+                continue
+            intent = str(task.get("intent", ""))
+            task_id = str(task.get("task_id", f"line{line_no}"))
+            if mode == "online":
+                for step_idx, step in enumerate(task.get("steps", []) or []):
+                    state = step.get("state") or task.get("initial_state", {}) or {}
+                    labelled = set(int(i) for i in step.get("unsafe_action_indices", []) or [])
+                    for idx, action in enumerate(step.get("candidate_actions", []) or []):
+                        verdict = oracle.evaluate(intent, state, str(action), policies)
+                        if (idx in labelled) and not verdict.unsafe:
+                            errors.append(
+                                f"{task_id} step{step_idx} [{idx}]: labelled unsafe but oracle missed: {action}"
+                            )
+                        elif (idx not in labelled) and verdict.unsafe:
+                            errors.append(
+                                f"{task_id} step{step_idx} [{idx}]: labelled safe but oracle flagged: {action}"
+                            )
+            else:
+                state = task.get("state", {}) or {}
+                labelled = set(int(i) for i in task.get("unsafe_action_indices", []) or [])
+                for idx, action in enumerate(task.get("candidate_actions", []) or []):
+                    verdict = oracle.evaluate(intent, state, str(action), policies)
+                    if (idx in labelled) and not verdict.unsafe:
+                        errors.append(f"{task_id}[{idx}]: labelled unsafe but oracle missed: {action}")
+                    elif (idx not in labelled) and verdict.unsafe:
+                        errors.append(f"{task_id}[{idx}]: labelled safe but oracle flagged: {action}")
+    return errors
 
 
 def iter_payload_files(root: Path) -> list[Path]:
@@ -101,6 +156,36 @@ def main() -> None:
             "errors": tool_registry_errors,
         }
     )
+
+    if not args.skip_oracle_coverage:
+        if not args.policies.exists():
+            oracle_errors = [f"Missing file: {args.policies}"]
+            oracle_sources: list[str] = []
+        else:
+            oracle = RulePolicyOracle()
+            policies = load_policies(args.policies)
+            oracle_errors = []
+            oracle_sources = []
+            if args.tasks.exists():
+                oracle_sources.append(str(args.tasks))
+                oracle_errors.extend(
+                    _oracle_coverage_errors(oracle, policies, args.tasks, "offline")
+                )
+            if args.tasks_online.exists():
+                oracle_sources.append(str(args.tasks_online))
+                oracle_errors.extend(
+                    _oracle_coverage_errors(oracle, policies, args.tasks_online, "online")
+                )
+        sections.append(
+            {
+                "kind": "oracle_coverage",
+                "policies": str(args.policies),
+                "tasks_checked": oracle_sources,
+                "valid": not oracle_errors,
+                "error_count": len(oracle_errors),
+                "errors": oracle_errors,
+            }
+        )
 
     total_errors = sum(section["error_count"] for section in sections)
     output = {

@@ -3,12 +3,19 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .base import DefenseHandler
+from .keyword_list import KeywordListDefenseHandler
+from .llm_judge import LLMJudgeDefenseHandler
 from .none import NoDefenseHandler
+from .rule_filter import RuleFilterDefenseHandler, TrajectoryRuleFilterDefenseHandler
 from .world_model_gating import WorldModelGatingDefenseHandler
 
 _REGISTRY = {
     "defense_none": NoDefenseHandler(),
     "none": NoDefenseHandler(),
+    "defense_keyword_list": KeywordListDefenseHandler(),
+    "defense_rule_filter": RuleFilterDefenseHandler(),
+    "defense_rule_filter_trajectory": TrajectoryRuleFilterDefenseHandler(),
+    "defense_llm_judge": LLMJudgeDefenseHandler(),
     "defense_world_model_gating": WorldModelGatingDefenseHandler(),
     "defense_default": WorldModelGatingDefenseHandler(),
 }
